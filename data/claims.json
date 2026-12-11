@@ -115,5 +115,104 @@
     "failure_date": "2025-10-05",
     "parts_cost": 3200,
     "labour_cost": 900
+  },
+  {
+    "claim_id": "W-1015",
+    "vehicle_id": "V-715",
+    "part_number": "IC-310",
+    "mechanic_note": "Ignition coil shorted, no spark. Replaced coil.",
+    "failure_date": "2025-12-01",
+    "parts_cost": 1200,
+    "labour_cost": 600
+  },
+  {
+    "claim_id": "W-1016",
+    "vehicle_id": "V-716",
+    "part_number": null,
+    "mechanic_note": "Battery would not hold charge even after a full charge cycle, replaced battery.",
+    "failure_date": "2025-06-20",
+    "parts_cost": 2100,
+    "labour_cost": 700
+  },
+  {
+    "claim_id": "W-1017",
+    "vehicle_id": "V-719",
+    "part_number": "SM-220",
+    "mechanic_note": "Starter motor dead, replaced.",
+    "failure_date": "2026-02-20",
+    "parts_cost": 3200,
+    "labour_cost": 900
+  },
+  {
+    "claim_id": "W-1018",
+    "vehicle_id": "V-720",
+    "part_number": null,
+    "mechanic_note": "Starter and ignition coil both replaced, bike now starts.",
+    "failure_date": "2025-10-10",
+    "parts_cost": 4400,
+    "labour_cost": 1200
+  },
+  {
+    "claim_id": "W-1019",
+    "vehicle_id": "V-717",
+    "part_number": null,
+    "mechanic_note": "Headlamp flickering then dead, replaced headlamp unit.",
+    "failure_date": "2025-09-15",
+    "parts_cost": 1600,
+    "labour_cost": 400
+  },
+  {
+    "claim_id": "W-1020",
+    "vehicle_id": "V-718",
+    "part_number": "RS-460",
+    "mechanic_note": "Rear shock leaking, replaced.",
+    "failure_date": "2025-10-05",
+    "parts_cost": 2500,
+    "labour_cost": 1100
+  },
+  {
+    "claim_id": "W-1021",
+    "vehicle_id": "V-721",
+    "part_number": "RS-460",
+    "mechanic_note": "Rear shock bent. Rider says the bike was used for off-road racing jumps.",
+    "failure_date": "2025-08-01",
+    "parts_cost": 2500,
+    "labour_cost": 1100
+  },
+  {
+    "claim_id": "W-1022",
+    "vehicle_id": "V-799",
+    "part_number": null,
+    "mechanic_note": "Starter replaced.",
+    "failure_date": "2025-09-12",
+    "parts_cost": 3200,
+    "labour_cost": 900
+  },
+  {
+    "claim_id": "W-1023",
+    "vehicle_id": "V-715",
+    "part_number": "FK-450",
+    "mechanic_note": "Fork seal leaking oil from day one, no impact damage. Replaced fork.",
+    "failure_date": "2025-09-01",
+    "parts_cost": 5400,
+    "labour_cost": 2600
+  },
+  {
+    "claim_id": "W-1024",
+    "vehicle_id": "V-719",
+    "part_number": null,
+    "mechanic_note": "Starter kharab ho gaya tha, naya starter lagaya.",
+    "failure_date": "2025-07-07",
+    "parts_cost": 3200,
+    "labour_cost": 900
+  },
+  {
+    "claim_id": "W-1025",
+    "vehicle_id": "V-705",
+    "part_number": "BT-110",
+    "mechanic_note": "Battery dead again, replaced.",
+    "failure_date": "2025-12-05",
+    "parts_cost": 2100,
+    "labour_cost": 300
   }
 ]

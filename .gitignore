@@ -6,3 +6,4 @@ venv/
 traces/
 evals/results/
 *.db
+state/

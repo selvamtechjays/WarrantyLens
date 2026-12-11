@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field, model_validator
 REASONS = {
     "RECOVER": {"COVERED_IN_WINDOW"},
     "NO_RECOVERY": {"OUTSIDE_WARRANTY_WINDOW", "NOT_SUPPLIER_FAULT", "DUPLICATE_CLAIM", "IN_HOUSE_PART"},
-    "NEEDS_INFO": {"PART_NOT_IDENTIFIED", "NO_CONTRACT", "CLAIM_NOT_FOUND"},
+    "NEEDS_INFO": {"PART_NOT_IDENTIFIED", "NO_CONTRACT", "CLAIM_NOT_FOUND", "TOOL_UNAVAILABLE"},
 }
 
 
@@ -15,7 +15,7 @@ class Decision(BaseModel):
     decision: Literal["RECOVER", "NO_RECOVERY", "NEEDS_INFO"]
     reason_code: Literal[
         "COVERED_IN_WINDOW", "OUTSIDE_WARRANTY_WINDOW", "NOT_SUPPLIER_FAULT", "DUPLICATE_CLAIM",
-        "IN_HOUSE_PART", "PART_NOT_IDENTIFIED", "NO_CONTRACT", "CLAIM_NOT_FOUND",
+        "IN_HOUSE_PART", "PART_NOT_IDENTIFIED", "NO_CONTRACT", "CLAIM_NOT_FOUND", "TOOL_UNAVAILABLE",
     ]
     part_number: str | None = Field(description="Failed part number, or null if not identified")
     supplier: str | None = Field(description="Supplier name exactly as returned by a tool, or null")
