@@ -97,7 +97,7 @@ Trace      traces\W-1002-20261204-002918.json
 ## Run the evals
 
 ```bash
-python evals/run_evals.py             # all 30 cases
+python evals/run_evals.py             # all 32 cases
 python evals/run_evals.py --repeat 3  # run the set 3 times to see variance
 python evals/run_evals.py E02 E13     # selected cases
 ```
@@ -116,7 +116,7 @@ A case passes only if the run finished, every expected field (decision, reason c
 | Total cost, all 30 cases | $1.12 |
 | Model calls | 2 to 5 |
 
-Failed cases are sorted into categories (wrong tool, bad arguments, gave up early, looped, hallucinated, wrong judgment, run error) in the results file and on the Golden set page of the UI. This run had none. The model is not deterministic, so re-run before relying on a single result.
+Failed cases are sorted into categories (wrong tool, bad arguments, gave up early, looped, hallucinated, wrong judgment, run error) in the results file and on the Golden set page of the UI. This run had none. The failures that did happen (in tools, the harness and the eval setup) are counted, with fixes and before/after runs, in DECISIONS.md under "Failure log after the Week 2 review". Two of them became golden cases E31 and E32. The model is not deterministic, so re-run before relying on a single result.
 
 **Evidence from real runs** is saved in [`evidence/`](evidence/), because `traces/` and `evals/results/` are not committed:
 - `eval-output-2026-12-04.txt`: the runner's printed output (14/14)
@@ -125,6 +125,10 @@ Failed cases are sorted into categories (wrong tool, bad arguments, gave up earl
 - `trace-W-1013.json`: trace of the case with an instruction hidden in the mechanic note
 - `eval-output-2026-12-11.txt` and `eval-results-2026-12-11.json`: Week 2 golden set (30/30)
 - `trace-W-1019-injection.json`: injection through a tool result, flagged and ignored
+- `wrong-type-before.txt` / `wrong-type-after.txt`: the review's wrong-type probe, crashing before the fix and handled after
+- `eval-new-cases-2026-12-11.*`: the two cases added from real failures (E31, E32) plus E22, 3/3
+- `cap-cost-0.02.txt`, `cap-calls-2.txt`: runs that hit the cost cap and the call cap and stop cleanly
+- `retry-off-flaky.txt`: the same flaky tool with retries off, ending NEEDS_INFO instead of RECOVER
 
 ## Architecture: the harness
 
@@ -151,7 +155,7 @@ The model only decides the next step. Everything around it is the harness, and i
  │    input check against a schema (W-1234, V-123, AB-123)                    │
  │    loop check: same call twice → warning, three times → STOP               │
  │    timeout per attempt, retry with exponential backoff + jitter            │
- │    output check: empty or malformed result is a failure                    │
+ │    output check: empty, malformed or wrong-type result is a failure        │
  │    all attempts failed → TOOL_UNAVAILABLE + what to do (no stack trace)    │
  │    instruction-like text in a result → flagged as untrusted data           │
  │                               │                                            │
@@ -198,11 +202,11 @@ Approvals also work from the command line: `python approve.py` lists pending dra
 ## Testing the harness
 
 ```bash
-python -m unittest discover -s tests -v                        # 22 tests, no model needed
+python -m unittest discover -s tests -v                        # 27 tests, no model needed
 python run_agent.py W-1001 --fault check_supplier_contract:fail  # break a tool by hand
 ```
 
-Fault modes: `flaky` (fails once, then works), `fail` (always fails), `slow` (hangs past the timeout), `malformed` (returns an HTML error page), `empty` (returns `{}`). The unit tests cover each mode, bad arguments, loop detection, the budget stop, compaction, the injection flag, the grounding check and approval confirmation.
+Fault modes: `flaky` (fails once, then works), `fail` (always fails), `slow` (hangs past the timeout), `malformed` (returns an HTML error page), `empty` (returns `{}`), `wrong_type` (right keys, but a value has the wrong type, such as the amount as the text "Rs 4,100"). The unit tests cover each mode, bad arguments, loop detection, the budget stop, compaction, the injection flag, the grounding check and approval confirmation.
 
 ## Comparison: our harness vs third-party libraries
 
@@ -239,7 +243,7 @@ ui/ + web.py     web UI (standard library server, no build step)
 tests/           harness unit tests (no model needed)
 approve.py       approve or reject drafts from the command line
 compare/         ours vs libraries: retry.py, deepeval_judge.py, promptfoo/, results/
-evals/           cases.json (30 cases) and run_evals.py
+evals/           cases.json (32 cases) and run_evals.py
 evidence/        saved output from real runs: latest eval results and sample traces
 experiments/     Week 1 learning: raw_loop.py (no framework) and the two framework spikes
 run_agent.py     command-line entry point

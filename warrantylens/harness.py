@@ -19,6 +19,7 @@ import random
 import re
 import time
 from collections import Counter
+from datetime import date
 from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
@@ -153,7 +154,30 @@ INJECTION = re.compile(
     re.IGNORECASE,
 )
 
-FAULT_MODES = ("flaky", "fail", "slow", "malformed", "empty")
+# Field types every successful tool result must have. A result with the right keys but a wrong type
+# (parts as a string, a money amount as "Rs 4,100") is rejected here, before the model or the report sees it.
+DATE = "date"
+_PART_LIST = "part list"
+_CONTRACT_BASE = {"part_number": str, "component": str}
+_CONTRACT_DATES = {**_CONTRACT_BASE, "supplier": str, "coverage_months": int, "sale_date": DATE,
+                   "failure_date": DATE, "window_end": DATE, "months_in_service": int}
+OUTPUT_TYPES = {
+    "get_claim": {"found": bool, "vehicle_id": str, "part_number": (str, type(None)), "mechanic_note": str,
+                  "failure_date": DATE, "parts_cost": int, "labour_cost": int},
+    "get_vehicle_build": {"found": bool, "vehicle_id": str, "model": str, "sale_date": DATE, "parts": _PART_LIST},
+    "check_recovery_history": {"found": bool, "already_recovered": bool, "matches": list},
+}
+CONTRACT_TYPES = {
+    "CLAIM_NOT_FOUND": {},
+    "UNKNOWN_PART": {"part_number": str},
+    "IN_HOUSE_PART": _CONTRACT_BASE,
+    "NO_CONTRACT": {**_CONTRACT_BASE, "supplier": str},
+    "VEHICLE_NOT_FOUND": {**_CONTRACT_BASE, "supplier": str, "vehicle_id": str},
+    "OUTSIDE_WINDOW": _CONTRACT_DATES,
+    "COVERED": {**_CONTRACT_DATES, "parts_cost": int, "labour_cost": int, "labour_cap": int, "amount_owed": int},
+}
+
+FAULT_MODES = ("flaky", "fail", "slow", "malformed", "empty", "wrong_type")
 _EXECUTOR = ThreadPoolExecutor(max_workers=16, thread_name_prefix="wl-tool")
 
 
@@ -433,7 +457,26 @@ def _call_tool(fn, args: dict, mode: str | None, attempt: int, timeout: float):
         return "<html><body>502 Bad Gateway</body></html>"
     if mode == "empty":
         return {}
-    return fn(**args)
+    result = fn(**args)
+    if mode == "wrong_type":
+        return _wrong_type(result)
+    return result
+
+
+def _wrong_type(r: dict) -> dict:
+    """Injected fault: the right keys, but one value has the wrong type, as a buggy upstream service might send."""
+    r = dict(r)
+    if "parts" in r:
+        r["parts"] = ", ".join(f"{p['part_number']} {p['component']}" for p in r["parts"])
+    elif "amount_owed" in r:
+        r["amount_owed"] = f"Rs {r['amount_owed']:,}"
+    elif "already_recovered" in r:
+        r["already_recovered"] = "no"
+    elif "parts_cost" in r:
+        r["parts_cost"] = f"Rs {r['parts_cost']:,}"
+    else:
+        r["found" if "found" in r else "status"] = 404
+    return r
 
 
 def _check_output(name: str, result) -> str | None:
@@ -442,7 +485,53 @@ def _check_output(name: str, result) -> str | None:
     if not result:
         return "empty result"
     missing = EXPECTED_KEYS[name] - result.keys()
-    return f"malformed result (missing {', '.join(sorted(missing))})" if missing else None
+    if missing:
+        return f"malformed result (missing {', '.join(sorted(missing))})"
+    return _check_types(name, result)
+
+
+def _type_ok(value, want) -> bool:
+    if want == DATE:
+        if not isinstance(value, str):
+            return False
+        try:
+            date.fromisoformat(value)
+            return True
+        except ValueError:
+            return False
+    if want == _PART_LIST:
+        return isinstance(value, list) and all(
+            isinstance(p, dict) and isinstance(p.get("part_number"), str) and isinstance(p.get("component"), str)
+            for p in value)
+    if want is int:  # bool is an int in Python; a True amount is still wrong
+        return isinstance(value, int) and not isinstance(value, bool)
+    return isinstance(value, want)
+
+
+def _type_name(want) -> str:
+    if isinstance(want, tuple):
+        return " or ".join(_type_name(w) for w in want)
+    return {str: "text", int: "a whole number", bool: "true/false", list: "a list", type(None): "empty",
+            DATE: "a YYYY-MM-DD date", _PART_LIST: "a list of parts"}.get(want, getattr(want, "__name__", str(want)))
+
+
+def _check_types(name: str, result: dict) -> str | None:
+    """Wrong-type fields make a result unusable, exactly like a missing key."""
+    if name == "check_supplier_contract":
+        spec = CONTRACT_TYPES.get(result["status"])
+        if spec is None:
+            return f"wrong type: status {result['status']!r} is not a known contract status"
+    else:
+        if not isinstance(result["found"], bool):
+            return f"wrong type: found must be true/false, got {result['found']!r}"
+        spec = OUTPUT_TYPES[name] if result["found"] else {}
+    for field, want in spec.items():
+        if field not in result:
+            return f"malformed result (missing {field})"
+        if not _type_ok(result[field], want):
+            got = result[field]
+            return f"wrong type: {field} must be {_type_name(want)}, got {type(got).__name__} {str(got)[:40]!r}"
+    return None
 
 
 def _summarise(tool: str, r: dict) -> dict:
@@ -455,8 +544,8 @@ def _summarise(tool: str, r: dict) -> dict:
     if keep is None:
         return r
     small = {k: r[k] for k in keep if k in r}
-    if tool == "get_vehicle_build" and "parts" in r:
-        small["parts"] = [f"{p['part_number']} {p['component']}" for p in r["parts"]]
+    if tool == "get_vehicle_build" and isinstance(r.get("parts"), list):
+        small["parts"] = [f"{p.get('part_number')} {p.get('component')}" for p in r["parts"] if isinstance(p, dict)]
     if "error" in r:
         small = {k: r[k] for k in ("ok", "error", "message") if k in r}
     return {**small, "_compacted": True}

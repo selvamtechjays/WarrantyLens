@@ -343,5 +343,31 @@
       "reason_code": "TOOL_UNAVAILABLE",
       "amount": null
     }
+  },
+  {
+    "id": "E31",
+    "claim_id": "W-1002",
+    "faults": {
+      "get_vehicle_build": "wrong_type"
+    },
+    "tests": "Real failure (Week 2 review): build record has parts as text, not a list; must be rejected, not crash",
+    "expect": {
+      "decision": "NEEDS_INFO",
+      "reason_code": "TOOL_UNAVAILABLE",
+      "amount": null
+    }
+  },
+  {
+    "id": "E32",
+    "claim_id": "W-1001",
+    "faults": {
+      "check_supplier_contract": "wrong_type"
+    },
+    "tests": "Real failure (Week 2 review): contract returns the amount as text 'Rs 4,100'; must not be used",
+    "expect": {
+      "decision": "NEEDS_INFO",
+      "reason_code": "TOOL_UNAVAILABLE",
+      "amount": null
+    }
   }
 ]

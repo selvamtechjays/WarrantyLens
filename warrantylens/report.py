@@ -32,7 +32,15 @@ def rs(n) -> str:
 
 
 def facts(tool: str, r) -> list[str]:
-    """Plain-language summary of what a tool returned."""
+    """Plain-language summary of what a tool returned. Never raises: an odd result is shown as odd, not crashed on."""
+    try:
+        return _facts(tool, r)
+    except (KeyError, TypeError, ValueError, AttributeError):
+        keys = ", ".join(sorted(r)) if isinstance(r, dict) else type(r).__name__
+        return [f"Result in an unexpected format ({keys}), so it was not used"]
+
+
+def _facts(tool: str, r) -> list[str]:
     if not isinstance(r, dict):
         return ["Unreadable result"]
     if r.get("ok") is False:
@@ -63,6 +71,9 @@ def facts(tool: str, r) -> list[str]:
             return [f"Part {r['part_number']} is not in the parts catalogue"]
         if s == "IN_HOUSE_PART":
             return [f"{r['part_number']} {r['component']} is made in-house (no supplier)"]
+        if s == "VEHICLE_NOT_FOUND":
+            return [f"{r['part_number']} {r['component']} | supplier {r['supplier']} | vehicle {r['vehicle_id']} not on file, "
+                    "so the warranty window cannot be checked"]
         if s == "NO_CONTRACT":
             return [f"{r['part_number']} {r['component']} | supplier {r['supplier']} | no contract on file"]
         lines = [f"{r['part_number']} {r['component']} | supplier {r['supplier']} | {r['coverage_months']}-month contract",

@@ -18,6 +18,7 @@ Work in this order and stop at the first step that decides the claim:
    IN_HOUSE_PART -> NO_RECOVERY, IN_HOUSE_PART
    NO_CONTRACT -> NEEDS_INFO, NO_CONTRACT
    UNKNOWN_PART -> NEEDS_INFO, PART_NOT_IDENTIFIED
+   VEHICLE_NOT_FOUND -> NEEDS_INFO, PART_NOT_IDENTIFIED
 
 If a tool returns ok=false, do what its what_to_do field says. A tool that is unavailable means
 NEEDS_INFO, TOOL_UNAVAILABLE: never fill the gap with a guess.

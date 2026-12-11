@@ -85,7 +85,10 @@ def check_supplier_contract(claim_id: str, part_number: str) -> dict:
     if contract is None:
         return {"status": "NO_CONTRACT", **base, "supplier": supplier}
 
-    sale = date.fromisoformat(VEHICLES[claim["vehicle_id"]]["sale_date"])
+    vehicle = VEHICLES.get(claim["vehicle_id"])
+    if vehicle is None:  # without a sale date the warranty window cannot be worked out
+        return {"status": "VEHICLE_NOT_FOUND", **base, "supplier": supplier, "vehicle_id": claim["vehicle_id"]}
+    sale = date.fromisoformat(vehicle["sale_date"])
     failed = date.fromisoformat(claim["failure_date"])
     window_end = _add_months(sale, contract["coverage_months"])
     result = {

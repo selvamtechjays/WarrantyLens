@@ -114,8 +114,10 @@ def run_claim(claim_id: str, save_trace: bool = True, persist: bool = True, faul
         decision, error, stopped = None, None, None
         try:
             agent = build_agent(run)
+            # PydanticAI's limits are only a backstop, one step above our own caps. At the same value they
+            # fired first (seen 2026-12-11): the stop skipped our guard and the last model call went uncounted.
             result = agent.run_sync(f"Claim ID: {claim_id}", usage_limits=UsageLimits(
-                request_limit=settings.max_model_calls, total_tokens_limit=settings.max_run_tokens))
+                request_limit=settings.max_model_calls + 1, total_tokens_limit=settings.max_run_tokens * 2))
             decision = result.output
             run.last_messages = result.all_messages()
         except Exception as e:  # keep the partial trace so failures can be inspected

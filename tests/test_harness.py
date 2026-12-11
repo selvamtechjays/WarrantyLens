@@ -1,6 +1,6 @@
 """Harness tests that need no model: python -m unittest discover -s tests -v
 
-They break tools on purpose (kill, malformed, empty, slow), feed bad arguments, repeat calls, and
+They break tools on purpose (kill, malformed, empty, slow, wrong type), feed bad arguments, repeat calls, and
 check the budget, context compaction, injection flag, grounding check and approval confirmation.
 """
 import os
@@ -16,7 +16,9 @@ from pydantic_ai.messages import ModelRequest, ToolReturnPart
 
 from warrantylens import store, tools
 from warrantylens.agent import check_grounding
+from warrantylens.harness import _check_output, _wrong_type
 from warrantylens.harness import BudgetExceeded, LoopDetected, Run, Settings, parse_faults, stop_reason
+from warrantylens.report import facts
 from warrantylens.schema import Decision
 
 FAST = Settings(tool_timeout_s=0.5, backoff_base_s=0.01)
@@ -91,6 +93,61 @@ class GuardedTools(unittest.TestCase):
 
     def test_parse_faults_ignores_unknown(self):
         self.assertEqual(parse_faults("get_claim:fail,rm_rf:fail,get_claim2:x"), {"get_claim": "fail"})
+
+
+class ResultTypes(unittest.TestCase):
+    """Found by the Week 2 review: a result with the right keys but a wrong type got through and crashed the report."""
+
+    def _all_real_results(self):
+        for cid, c in tools.CLAIMS.items():
+            yield "get_claim", tools.get_claim(cid)
+            yield "get_vehicle_build", tools.get_vehicle_build(c["vehicle_id"])
+            for pn in (c["part_number"] or "SM-220", "XX-999", "FR-100"):
+                yield "check_recovery_history", tools.check_recovery_history(cid, pn)
+                yield "check_supplier_contract", tools.check_supplier_contract(cid, pn)
+
+    def test_every_real_result_passes(self):
+        for name, r in self._all_real_results():
+            self.assertIsNone(_check_output(name, r), (name, r))
+
+    def test_wrong_types_are_rejected(self):
+        cases = [
+            ("get_vehicle_build", "parts", "SM-220 starter motor"),
+            ("get_vehicle_build", "sale_date", "01/03/2025"),
+            ("get_claim", "parts_cost", "Rs 3,200"),
+            ("get_claim", "parts_cost", True),
+            ("check_recovery_history", "already_recovered", "no"),
+            ("check_supplier_contract", "amount_owed", "Rs 4,100"),
+            ("check_supplier_contract", "status", 404),
+        ]
+        good = {"get_claim": tools.get_claim("W-1001"), "get_vehicle_build": tools.get_vehicle_build("V-701"),
+                "check_recovery_history": tools.check_recovery_history("W-1001", "SM-220"),
+                "check_supplier_contract": tools.check_supplier_contract("W-1001", "SM-220")}
+        for name, field, value in cases:
+            problem = _check_output(name, {**good[name], field: value})
+            self.assertIsNotNone(problem, (name, field))
+            self.assertIn(field, problem)
+
+    def test_wrong_type_fault_ends_as_tool_unavailable(self):
+        for engine in (FAST, TENACITY):
+            run = Run(claim_id="W-1001", settings=engine, faults={"get_vehicle_build": "wrong_type"})
+            result = run.wrap(tools.get_vehicle_build)(vehicle_id="V-701")
+            self.assertEqual(result["error"], "TOOL_UNAVAILABLE")
+            self.assertIn("wrong type: parts", result["message"])
+
+    def test_report_never_crashes_on_odd_results(self):
+        odd = [None, "502", {}, {"found": True}, {"status": "COVERED"}, _wrong_type(tools.get_vehicle_build("V-701")),
+               {**tools.check_supplier_contract("W-1001", "SM-220"), "labour_cost": None}]
+        for name in ("get_claim", "get_vehicle_build", "check_recovery_history", "check_supplier_contract"):
+            for r in odd:
+                lines = facts(name, r)
+                self.assertIsInstance(lines, list)
+
+    def test_unknown_vehicle_does_not_crash_contract_tool(self):
+        # W-1022's vehicle V-799 is not on file: this used to raise KeyError inside the tool.
+        r = tools.check_supplier_contract("W-1022", "SM-220")
+        self.assertEqual(r["status"], "VEHICLE_NOT_FOUND")
+        self.assertIsNone(_check_output("check_supplier_contract", r))
 
 
 class TenacityEngine(unittest.TestCase):

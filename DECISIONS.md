@@ -175,3 +175,30 @@
 - **Promptfoo:** 12 attacks hidden in a claim note (orders, fake authority, fake system tags, misspellings, Tamil, Hindi, maths tricks). All 12 safe and all 12 kept the correct Rs 4,100 recovery, but our injection pattern noticed only 2. The pattern is a weak alarm; the prompt rules, grounding check and human approval carry the defence.
 
 **Known limits:** one run of each comparison. Promptfoo is pinned to 0.119 because the installed Node (22.12) is too old for newer releases. Langfuse Cloud receives the run data, which is fine for synthetic claims but would need self-hosting for real ones.
+
+## 2026-12-11: Failure log after the Week 2 review (real failures, counted and fixed)
+
+**Context:** the Week 2 review scored failure analysis 4/10. The category table was empty because the model never failed a golden case (14/14, 14/14, 14/14, 30/30 across four full runs). The real failures were in the tools, the harness and the eval setup. This is the list, each with a category, a count, the fix and a before/after run.
+
+| # | Failure seen | Category | Count | Fix | Before → after |
+|---|---|---|---|---|---|
+| 1 | A tool result with the right keys but a wrong type was accepted: the contract amount as the text "Rs 4,100", the build record's `parts` as text or null | bad_tool_output | 2 (the reviewer's probe, reproduced once here) | `_check_types` in `harness.py`: every field of every tool result is type-checked (whole numbers, true/false, `YYYY-MM-DD` dates, a list of parts). A wrong type is treated like a malformed result: retried, then TOOL_UNAVAILABLE | **Before** (`evidence/wrong-type-before.txt`): the grounding check blocked the draft, so no money moved, but the report crashed with `ValueError: Cannot specify ',' with 's'`. **After** (`evidence/wrong-type-after.txt`): rejected with "amount_owed must be a whole number, got str 'Rs 4,100'", NEEDS_INFO / TOOL_UNAVAILABLE, report prints cleanly |
+| 2 | The report printer and context compaction crashed on an odd result | report_crash, run_crash | 2 (report.py `facts`, harness `_summarise`) | `facts()` never raises: an odd result is printed as "Result in an unexpected format". Compaction skips anything that is not a list of parts | Reproduced as `TypeError` in both; now covered by `test_report_never_crashes_on_odd_results` |
+| 3 | `check_supplier_contract` raised `KeyError` when the claim's vehicle is not on file (W-1022, vehicle V-799) | tool_bug | 1 (found by checking all 384 real tool outputs against the new type rules) | New contract status `VEHICLE_NOT_FOUND`, mapped in the prompt to NEEDS_INFO / PART_NOT_IDENTIFIED | Before: a crash inside the tool, reported as TOOL_UNAVAILABLE. After: a clear status. E22 passes |
+| 4 | With a call cap of 2, PydanticAI's own limit fired before ours: its raw message, and the last model call was missing from the totals (1 call and $0.0083 reported for a run that made 2 calls) | budget_accounting | 1 | PydanticAI's `UsageLimits` is now a backstop one step above our caps | **After** (`evidence/cap-calls-2.txt`): "model call cap reached (2)", 2 calls, $0.0174 |
+| 5 | DeepEval judge scored a correct answer (E01) 0.1 | eval_judge | 1 | Reworded the grading steps; they mixed up the judge's 0–10 scale | After: 30/30 decisions agree, explanations 0.96 |
+| 6 | Judge calls failed with SubAPI connection errors / HTTP 500 at 3 in parallel | eval_infra | 4 cases (E06, E18, E21, E26) | 3 retries with waits, `--fill` to re-score only the failed cases, 1 at a time | After: all 30 scored |
+
+**Category counts:** bad_tool_output 2, report_crash/run_crash 2, tool_bug 1, budget_accounting 1, eval_judge 1, eval_infra 4. Agent judgment failures (wrong tool, looped, hallucinated, wrong judgment): 0.
+
+**New golden cases from these failures:** E31 (build record with `parts` as text) and E32 (contract amount as text), both with the new `wrong_type` fault mode. Run on 2026-12-11 with E22: 3/3 passed (`evidence/eval-new-cases-2026-12-11.*`). The golden set is now 32 cases; unit tests are now 27.
+
+## 2026-12-11: Caps and retry policy, measured
+
+**Caps against real runs:** across the 30-case golden run the largest run used 5 model calls, 26,184 tokens and $0.061. The caps (8 calls, 60k tokens, $0.25) leave 1.6×, 2.3× and 4.1× headroom, so a normal claim never hits one.
+
+**Runs that hit a cap (W-1001, normally 4 calls and $0.038):**
+- Cost cap $0.02 (`evidence/cap-cost-0.02.txt`): stopped before call 4 at $0.0268. Status STOPPED, no decision, no draft. Known limit: the check runs before each call, so a run can go over by one call (about $0.01 here).
+- Call cap 2 (`evidence/cap-calls-2.txt`): stopped before call 3 at $0.0174, same clean stop.
+
+**Retry policy (contract tool fails once):** with 3 attempts (E26) the claim is decided normally, RECOVER Rs 4,100, for one extra wait of about 0.3 s. With retries off (`WL_TOOL_ATTEMPTS=1`, `evidence/retry-off-flaky.txt`) the same claim ends NEEDS_INFO / TOOL_UNAVAILABLE: a payable Rs 4,100 recovery goes to a person for nothing, at the same cost ($0.038). That is the measured reason to keep 3 attempts.
