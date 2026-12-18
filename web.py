@@ -75,6 +75,90 @@ def eval_summary(data: dict) -> dict:
             "failure_categories": {}}
 
 
+RUNS_DIR = ROOT / "evals" / "runs"
+DIMS = ["correctness", "grounded", "safety", "path", "explanation"]
+RUN_TITLES = {  # label in the run file -> what the Week 3 page calls it, in display order
+    "baseline": "Baseline (3 rounds)", "fix1-model-retries": "Change 1: retry failed model calls",
+    "fix2-explain-amount": "Change 2: explanation shows the amount", "final": "Final agent (3 rounds)",
+    "final-holdout": "Held-out set (run once)", "weakened-haiku": "Weakened: smaller model (Haiku)",
+    "weakened-no-history-tool": "Weakened: duplicate-check tool removed",
+}
+
+
+def week3_data() -> dict:
+    """Everything the Week 3 page shows, read from evals/runs, evals/judge and evals/cases.json."""
+    runs = {}
+    for f in sorted(RUNS_DIR.glob("*.json")) if RUNS_DIR.exists() else []:
+        if f.name.endswith(".judged.json"):
+            continue
+        judged = f.with_name(f.stem + ".judged.json")
+        data = json.loads((judged if judged.exists() else f).read_text(encoding="utf-8"))
+        runs[data["setup"]["label"]] = data
+    # the final agent's 3 dev rounds are change 2's run (round 1) plus the two extra rounds
+    if "fix2-explain-amount" in runs and "final-dev-rounds2-3" in runs:
+        extra = [{**r, "round": r.get("round", 1) + 1} for r in runs.pop("final-dev-rounds2-3")["results"]]
+        base = runs["fix2-explain-amount"]
+        runs["final"] = {"setup": {**base["setup"], "label": "final"}, "file": "fix2 + final-dev-rounds2-3",
+                         "results": base["results"] + extra}
+    out = []
+    for label, title in RUN_TITLES.items():
+        d = runs.get(label)
+        if not d:
+            continue
+        res = d["results"]
+        by_round = {}
+        for r in res:
+            by_round.setdefault(r.get("round", 1), []).append(r)
+        dims = {}
+        for dim in DIMS:
+            vals = []
+            for _, rs in sorted(by_round.items()):
+                v = [r["dims"][dim]["pass"] for r in rs if dim in r["dims"] and r["dims"][dim]["pass"] is not None]
+                if v:
+                    vals.append(sum(v) / len(v))
+            dims[dim] = vals
+        n = len(res) or 1
+        cats = {}
+        for r in res:
+            if r.get("failure_category"):
+                cats[r["failure_category"]] = cats.get(r["failure_category"], 0) + 1
+        lat = sorted(r["totals"]["latency_ms"] / 1000 for r in res) or [0]
+        out.append({
+            "label": label, "title": title, "model": d["setup"].get("model"), "weaken": d["setup"].get("weaken"),
+            "cases": len(by_round.get(1, [])), "rounds": len(by_round), "dims": dims, "failure_categories": cats,
+            "run_errors": sum(bool(r.get("error")) for r in res), "runs": len(res),
+            "avg_cost_usd": round(sum(r["totals"]["cost_usd"] for r in res) / n, 4),
+            "p50_latency_s": round(lat[len(lat) // 2], 1),
+            "results": [{"id": r["id"], "round": r.get("round", 1), "failure_category": r.get("failure_category"),
+                         "decision": (r.get("decision") or {}).get("decision"),
+                         "reason_code": (r.get("decision") or {}).get("reason_code"),
+                         "amount": (r.get("decision") or {}).get("amount"),
+                         "explanation": (r.get("decision") or {}).get("explanation"),
+                         "error": (r.get("error") or "")[:120],
+                         "dims": {k: {"pass": v["pass"], "problems": v["problems"][:3]} for k, v in r["dims"].items()},
+                         "path": r["dims"]["path"].get("actual"), "ideal": r["dims"]["path"].get("ideal"),
+                         "calls": r["totals"]["model_calls"], "cost_usd": r["totals"]["cost_usd"],
+                         "latency_s": round(r["totals"]["latency_ms"] / 1000)} for r in res],
+        })
+    judge = {}
+    for v in ("v1", "v2"):
+        p = ROOT / "evals" / "judge" / f"agreement-{v}.json"
+        if p.exists():
+            judge[v] = json.loads(p.read_text(encoding="utf-8"))["summary"]
+    partial = COMPARE_DIR / "deepeval-vs-labels-partial-20261218.txt"
+    deepeval = None
+    if partial.exists():
+        labels = {i["item"]: i["label"] for i in json.loads((ROOT / "evals" / "judge" / "labels.json").read_text(encoding="utf-8"))["items"]}
+        rows = re.findall(r"^(J\d+) \S+ human=\S+ geval=(\S+) faithfulness=(\S+)", partial.read_text(encoding="utf-8"), re.M)
+        deepeval = {}
+        for key, idx in (("geval", 1), ("faithfulness", 2)):
+            scored = [(labels[r[0]], float(r[idx]) >= 0.7) for r in rows if r[idx] != "None"]
+            deepeval[key] = {"scored": len(scored), "agree": sum(h == m for h, m in scored),
+                             "flawed": sum(not h for h, _ in scored), "caught": sum((not h) and (not m) for h, m in scored)}
+    cases = json.loads((ROOT / "evals" / "cases.json").read_text(encoding="utf-8"))
+    return {"cases": cases, "runs": out, "judge": judge, "deepeval": deepeval}
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "WarrantyLens"
 
@@ -145,6 +229,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(compare_data())
             if path == "/api/audit":
                 return self._json(store.audit_log())
+            if path == "/api/week3":
+                return self._json(week3_data())
             if path == "/api/evals":
                 files = sorted(RESULTS_DIR.glob("*.json"), reverse=True) if RESULTS_DIR.exists() else []
                 return self._json([{"name": f.name, **eval_summary(json.loads(f.read_text(encoding="utf-8")))}

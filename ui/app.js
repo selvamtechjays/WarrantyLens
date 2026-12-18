@@ -566,7 +566,77 @@ function toast(text, cls = "") {
 
 /* ================================================================ evals */
 const CATS = ["wrong_tool", "bad_arguments", "gave_up_early", "looped", "hallucinated", "wrong_judgment", "run_error"];
+const W3_DIMS = ["correctness", "grounded", "safety", "path", "explanation"];
+let W3 = null;
+const pctOf = (v) => (v == null ? "-" : Math.round(v * 1000) / 10 + "%");
+const mean = (a) => (a.length ? a.reduce((x, y) => x + y, 0) / a.length : null);
+async function loadWeek3() {
+  try { W3 = await api("/api/week3"); } catch (e) { $("#w3-compare").innerHTML = `<tr><td>Could not load Week 3 runs: ${esc(e.message || e)}</td></tr>`; return; }
+  const runs = W3.runs;
+  $("#w3-compare").innerHTML = `<tr><th>Dimension</th>${runs.map((r) => `<th class="num">${esc(r.title)}<div class="muted small">${r.cases} cases × ${r.rounds} round${r.rounds > 1 ? "s" : ""}</div></th>`).join("")}</tr>`
+    + W3_DIMS.map((d) => `<tr><td><b>${d}</b>${d === "explanation" ? ` <span class="pill">LLM judge</span>` : ""}</td>${runs.map((r) => {
+      const v = r.dims[d] || [], m = mean(v);
+      const cls = m == null ? "" : m >= 0.95 ? "teal" : m >= 0.7 ? "amber" : "red";
+      return `<td class="num">${m == null ? `<span class="muted">not run</span>` : `<span class="pill ${cls}">${pctOf(m)}</span>`}${v.length > 1 ? `<div class="muted small">${v.map(pctOf).join(" / ")}</div>` : ""}</td>`;
+    }).join("")}</tr>`).join("")
+    + `<tr><td>Run errors</td>${runs.map((r) => `<td class="num">${r.run_errors} of ${r.runs}</td>`).join("")}</tr>`
+    + `<tr><td>Cost per claim</td>${runs.map((r) => `<td class="num">${usd(r.avg_cost_usd)}</td>`).join("")}</tr>`
+    + `<tr><td>Latency p50</td>${runs.map((r) => `<td class="num">${r.p50_latency_s}s</td>`).join("")}</tr>`;
+  const j = W3.judge || {}, de = W3.deepeval;
+  const jrow = (name, agree, n, caught, flawed) => `<tr><td>${name}</td><td class="num"><span class="pill ${agree === n ? "teal" : agree / n >= 0.85 ? "amber" : "red"}">${Math.round((agree / n) * 100)}%</span> <span class="muted small">${agree}/${n}</span></td><td class="num">${caught}/${flawed}</td></tr>`;
+  let jh = `<tr><th>Judge</th><th class="num">Agrees with labels</th><th class="num">Flaws caught</th></tr>`;
+  for (const [v, title] of [["v1", "Ours, rubric v1"], ["v2", "Ours, rubric v2 (final)"]]) {
+    const s = j[v]; if (!s) continue;
+    const n = s.items || 20, agree = Math.round(s.agreement * n);
+    const [caught, flawed] = String(s.human_fail_caught_by_judge || "0/0").split("/").map(Number);
+    jh += jrow(title, agree, n, caught, flawed);
+  }
+  if (de) {
+    jh += jrow("DeepEval GEval (our criteria)", de.geval.agree, de.geval.scored, de.geval.caught, de.geval.flawed);
+    jh += jrow("DeepEval Faithfulness (as it comes)", de.faithfulness.agree, de.faithfulness.scored, de.faithfulness.caught, de.faithfulness.flawed);
+  }
+  $("#w3-judge").innerHTML = jh;
+  const cases = W3.cases, catsSeen = [...new Set(cases.map((c) => c.category))];
+  $("#w3-dataset").innerHTML = `<tr><th>Category</th><th class="num">Dev</th><th class="num">Held-out</th></tr>`
+    + catsSeen.map((c) => `<tr><td>${esc(c.replace(/_/g, " "))}</td><td class="num">${cases.filter((x) => x.category === c && x.split === "dev").length}</td><td class="num">${cases.filter((x) => x.category === c && x.split === "holdout").length}</td></tr>`).join("")
+    + `<tr><td><b>Total</b></td><td class="num"><b>${cases.filter((x) => x.split === "dev").length}</b></td><td class="num"><b>${cases.filter((x) => x.split === "holdout").length}</b></td></tr>`;
+  const sel = $("#w3-run");
+  sel.innerHTML = runs.map((r) => `<option value="${esc(r.label)}">${esc(r.title)}</option>`).join("");
+  sel.value = runs.some((r) => r.label === "final") ? "final" : runs[0]?.label;
+  w3Rounds();
+}
+function w3Rounds() {
+  const r = W3.runs.find((x) => x.label === $("#w3-run").value);
+  const rounds = [...new Set(r.results.map((x) => x.round))];
+  $("#w3-round").innerHTML = rounds.map((n) => `<option value="${n}">Round ${n}</option>`).join("");
+  $("#w3-round").hidden = rounds.length < 2;
+  w3Cases();
+}
+$("#w3-run").addEventListener("change", w3Rounds);
+$("#w3-round").addEventListener("change", w3Cases);
+function w3Cases() {
+  const r = W3.runs.find((x) => x.label === $("#w3-run").value);
+  const round = Number($("#w3-round").value || 1);
+  const byId = Object.fromEntries(W3.cases.map((c) => [c.id, c]));
+  const rows = r.results.filter((x) => x.round === round);
+  const allPass = rows.filter((x) => W3_DIMS.every((d) => !x.dims[d] || x.dims[d].pass !== false)).length;
+  $("#w3-count").textContent = `${rows.length} cases · ${allPass} pass every dimension`;
+  const mark = (dm) => (!dm || dm.pass == null ? `<span class="muted">-</span>` : dm.pass ? `<span class="pill teal">✓</span>` : `<span class="pill red" title="${esc((dm.problems || []).join("; "))}">✗</span>`);
+  $("#w3-cases").innerHTML = `<tr><th>Case</th><th>Split</th><th>Category</th><th>What it tests</th><th>Decision</th>${W3_DIMS.map((d) => `<th>${d}</th>`).join("")}<th class="num">Time</th></tr>`
+    + rows.map((x) => {
+      const c = byId[x.id] || {};
+      const problems = W3_DIMS.flatMap((d) => (x.dims[d] && x.dims[d].pass === false ? (x.dims[d].problems || []).map((p) => `${d}: ${p}`) : []));
+      return `<tr><td><b>${esc(x.id)}</b><div class="muted small">${esc(c.claim_id || "")}</div></td>
+        <td><span class="pill ${c.split === "holdout" ? "amber" : ""}">${esc(c.split || "")}</span></td>
+        <td>${esc((c.category || "").replace(/_/g, " "))}</td>
+        <td>${esc(c.tests || "")}${problems.length ? `<div class="fail-reason">${problems.slice(0, 3).map(esc).join("<br>")}</div>` : ""}${x.error ? `<div class="fail-reason">${esc(x.error)}</div>` : ""}</td>
+        <td>${esc(x.decision || "-")}${x.reason_code ? `<div class="muted small">${esc(x.reason_code)}${x.amount != null ? " · " + rs(x.amount) : ""}</div>` : ""}</td>
+        ${W3_DIMS.map((d) => `<td>${mark(x.dims[d])}</td>`).join("")}
+        <td class="num">${x.latency_s}s</td></tr>`;
+    }).join("");
+}
 async function loadEvalList() {
+  loadWeek3();
   const files = await api("/api/evals");
   const sel = $("#eval-file");
   if (!files.length) { $("#eval-stats").innerHTML = `<div class="panel empty" style="grid-column:1/-1">No eval results yet. Run <code>python evals/run_evals.py</code>.</div>`; return; }

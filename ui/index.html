@@ -153,7 +153,35 @@
     <section class="view" id="view-evals">
       <div class="page-head">
         <div>
-          <h1>Golden set</h1>
+          <h1>Week 3 evals</h1>
+          <p class="muted">57 cases (43 dev, 14 held-out) scored on five dimensions. Code checks: correctness, grounded, safety, path. LLM judge: explanation.</p>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-title"><h3>Baseline vs final, by dimension</h3><span class="muted">mean across rounds, from evals/runs</span></div>
+        <div class="table-wrap"><table class="table" id="w3-compare"></table></div>
+      </div>
+      <div class="grid-eval">
+        <div class="panel">
+          <div class="panel-title"><h3>Judge vs hand labels</h3><span class="muted">20 labelled explanations</span></div>
+          <div class="table-wrap"><table class="table" id="w3-judge"></table></div>
+        </div>
+        <div class="panel">
+          <div class="panel-title"><h3>Dataset</h3><span class="muted">evals/cases.json</span></div>
+          <div class="table-wrap"><table class="table" id="w3-dataset"></table></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-title"><h3>All cases</h3>
+          <span style="display:flex;gap:8px;align-items:center"><select id="w3-run" aria-label="Week 3 run"></select>
+          <select id="w3-round" aria-label="Round"></select>
+          <span class="muted" id="w3-count"></span></span></div>
+        <div class="table-wrap"><table class="table" id="w3-cases"></table></div>
+      </div>
+
+      <div class="page-head" style="margin-top:28px">
+        <div>
+          <h2>Week 2 golden set</h2>
           <p class="muted">Each case passes only on an exact match of decision, reason, part, supplier and amount, with a clean grounding check.</p>
         </div>
         <select id="eval-file" aria-label="Eval run"></select>
