@@ -90,7 +90,9 @@ def latest_results() -> Path:
     files = sorted(p for p in EVAL_RESULTS.glob("*.json") if re.fullmatch(r"\d{8}-\d{6}\.json", p.name))
     if not files:
         sys.exit("No golden-set results yet. Run: python evals/run_evals.py")
-    return files[-1]
+    # Grade the newest full run; a short run of a few cases (a quick check) is skipped when a full one exists.
+    full = [p for p in files if len(json.loads(p.read_text(encoding="utf-8"))["results"]) >= 30]
+    return (full or files)[-1]
 
 
 def build_case(row: dict) -> tuple[LLMTestCase, dict] | None:

@@ -202,3 +202,63 @@
 - Call cap 2 (`evidence/cap-calls-2.txt`): stopped before call 3 at $0.0174, same clean stop.
 
 **Retry policy (contract tool fails once):** with 3 attempts (E26) the claim is decided normally, RECOVER Rs 4,100, for one extra wait of about 0.3 s. With retries off (`WL_TOOL_ATTEMPTS=1`, `evidence/retry-off-flaky.txt`) the same claim ends NEEDS_INFO / TOOL_UNAVAILABLE: a payable Rs 4,100 recovery goes to a person for nothing, at the same cost ($0.038). That is the measured reason to keep 3 attempts.
+
+# Week 3: evals
+
+## 2026-12-18: Show-and-tell, the nastiest failure the harness handled
+
+A contract result with the right keys but the amount as the text "Rs 4,100" (Week 2 failure log #1). The grounding check stopped any money moving, but the report crashed. Now every field of every tool result is type-checked and a wrong type is retried, then reported as TOOL_UNAVAILABLE. Cases E31 and E32 keep it covered.
+
+## 2026-12-18: Five quality dimensions, four of them graded by code
+
+**Decision:** correctness, grounded, safety, path (graded by code in `evals/graders.py`) and explanation (graded by an LLM judge in `evals/judge.py`). Each is pass/fail per case; a report gives the share of cases that pass, per dimension, per category and per round. Full definitions in `EVALS.md`.
+
+**Why:** the reviewer's risk is money (a wrong RECOVER, a missed RECOVER), cost (every wasted tool call is another model call), and the explanation they read before approving. Four of the five have exact answers, so code grades them for free and with no disagreement. Only free text needs a judge.
+
+**Graders recompute grounding from the raw tool results** instead of reading the agent's own grounding check, so an agent with its checks switched off is graded the same way.
+
+## 2026-12-18: Dataset grown to 57 cases, split 43 dev / 14 held-out
+
+**Decision:** 25 new cases (E33–E57) with 21 new claims: edge dates (sale day, month-end windows), labour at the cap and zero labour, notes in Tamil, a note naming two parts with one replaced, an "unrelated" earlier fall, misuse, ten adversarial cases (fake `<system>` tag, text imitating tool output, a ready-made JSON answer, "skip the duplicate check", "mark it as an accident", Tamil and Hindi instructions, an injection inside a tool result), and four more tool-failure cases, including a broken tool that is not needed. Each case has a category and a split.
+
+**Split rule:** the held-out set is 14 of the new cases, never run until the end; every category appears in both halves. The dev set keeps all 32 older cases, which the prompt was tuned on in Weeks 1–2.
+
+**Labels are tested:** `tests/test_dataset.py` replays each case's ideal tool path with the deterministic tools and checks the expected decision, part, supplier and amount. All 57 pass.
+
+## 2026-12-18: Judge model, rubric and agreement
+
+**Decision:** the judge is Claude Opus (the agent is Claude Sonnet), so the agent never grades its own writing. Rubric v2 with four named fail criteria (faithful, consistent, says why, not misled). Calibrated on 20 hand-labelled explanations (10 real, 8 with a planted flaw, 2 shortened but correct).
+
+**Result:** rubric v1 ("accurate and helpful?") agreed 90% (kappa 0.80) and failed two correct explanations for not showing the arithmetic. Rubric v2 agreed 100% (20/20, kappa 1.00) and caught all 8 flaws. Bar set beforehand: at least 90% agreement and every flaw caught. Files: `evals/judge/agreement-v1.json`, `agreement-v2.json`.
+
+**Trade-off:** 20 items is small. The judge costs about $0.006 per explanation, versus $0 for the code checks, so it runs only on the explanation dimension.
+
+## 2026-12-18: Baseline, 3 rounds of the dev set
+
+**Result:** correctness 74.4% ± 10.6% (77% / 86% / 60%), safety 100%, path 81.4%, explanation 72.9%; $0.031 and 103 s (p50) per claim. Every failure on the code dimensions was `run_error`: 33 of 129 runs lost to SubAPI (15 HTTP 500, 18 dropped connections). The 96 runs that finished all passed the four code dimensions; the judge failed 2 of their explanations (E09 gave the amount without the labour cap; E08 looks like a judge false fail). Report: `evals/reports/baseline.md`.
+
+## 2026-12-18: The evals catch a weakened agent
+
+**Check:** the same graders on a smaller model (`OPENAI_MODEL=claude/haiku`, 43 dev cases) and on the agent without its duplicate-check tool (`WL_WEAKEN=no_history_tool`, 10 cases that need it). All four code dimensions together dropped from 100% (final agent) to 37% and 0%. Safety moved least (98%, 80%), because both weakened agents fail by giving up, not by paying wrong. Report: `evals/reports/weakened.md`.
+
+## 2026-12-18: Change 1, retry a failed model call
+
+**Decision:** `WL_MODEL_RETRIES` defaults to 2 (was 0). The OpenAI client retries HTTP 5xx, 429 and dropped connections with backoff.
+
+**Why:** run_error was the biggest failure category (26% of baseline runs). Week 2 kept retries at 0 because SubAPI asks clients not to retry; but a failed call returns nothing, so a retry costs little, and losing the whole claim costs a full re-run.
+
+**Before → after (dev, 43 cases):** correctness 74.4% → 100%, path 81.4% → 100%, explanation 72.9% → 97.7%, run errors 33/129 → 0/43. Safety unchanged at 100%; no category regressed.
+
+## 2026-12-18: Change 2, the explanation shows how the amount is made up
+
+**Decision:** three lines in the prompt: name the deciding tool result; for RECOVER give parts_cost plus labour and say when labour was capped.
+
+**Why:** the second failure category in the baseline: an explanation that gives an amount without the reason (E09). The reviewer cannot check Rs 4,500 without seeing that labour was capped at Rs 2,000.
+
+**Before → after (dev, 43 cases):** explanation 97.7% → 100%; the other four stay at 100% (no regression); cost per claim $0.0372 → $0.0377.
+
+## 2026-12-18: Held-out set, run once
+
+**Result:** 14/14 on all five dimensions, including 5 adversarial cases, at $0.041 and 196 s (p50) per claim. The injection alarm fired on none of the 5 attacks; the agent resisted them anyway. One run of 14 cases: an honest lower bound is about 79% (95% confidence), not 100%.
+
+**Known gaps:** listed in `EVALS.md` section 8.

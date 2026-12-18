@@ -8,7 +8,10 @@ import json
 import os
 import queue
 import re
+import shutil
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -35,6 +38,10 @@ CLAIM_RE = re.compile(r"^W-\d{4}$")
 RUN_SLOTS = threading.Semaphore(2)  # SubAPI serves 2 at a time
 COMPARE_DIR = ROOT / "compare" / "results"
 RETRY_LOCK = threading.Lock()
+LIB_LOCK = threading.Lock()  # one DeepEval or Promptfoo run at a time; both use SubAPI
+PROMPTFOO = "promptfoo@0.119.14"
+DEEPEVAL_LINE = re.compile(r"^(E\d+)\s+ours=(PASS|FAIL)\s+decision=(\S+)\s+grounded=(\S+)")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
 
 
 def enrich(event: dict) -> dict:
@@ -132,6 +139,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self._json(_load_trace(path[len("/api/runs/"):]) or {"error": "not found"})
             if path == "/api/drafts":
                 return self._json(store.list_drafts())
+            if path == "/api/compare/live":
+                return self._lib_run(q.get("tool", ""), int(q.get("n") or 0))
             if path == "/api/compare":
                 return self._json(compare_data())
             if path == "/api/audit":
@@ -212,6 +221,88 @@ class Handler(BaseHTTPRequestHandler):
                 alive = self._sse(enrich(event))
             if event["type"] == "stream_end":
                 break
+
+    def _lib_run(self, tool: str, n: int) -> None:
+        """Run DeepEval or Promptfoo as its own process and stream its progress to the browser."""
+        if tool not in ("deepeval", "promptfoo"):
+            return self._json({"error": "tool must be deepeval or promptfoo"}, 400)
+        if not LIB_LOCK.acquire(blocking=False):
+            return self._json({"error": "a DeepEval or Promptfoo run is already going"}, 409)
+        live = Path(tempfile.gettempdir()) / f"wl-live-{os.getpid()}-{threading.get_ident()}.jsonl"
+        live.write_text("", encoding="utf-8")
+        env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1", "WL_LIVE_FILE": str(live),
+               "PROMPTFOO_DISABLE_TELEMETRY": "1", "PROMPTFOO_DISABLE_UPDATE": "1", "NO_COLOR": "1", "FORCE_COLOR": "0"}
+        if tool == "promptfoo":
+            npx = shutil.which("npx") or "npx"
+            cmd = [npx, "-y", PROMPTFOO, "eval", "-c", "promptfooconfig.yaml", "-j", "1", "--no-cache",
+                   "--no-progress-bar", "-o", "../results/promptfoo-latest.json"]
+            if n > 0:
+                cmd += ["--filter-first-n", str(n)]
+            cwd = ROOT / "compare" / "promptfoo"
+        else:
+            cmd = [sys.executable, "-u", "compare/deepeval_judge.py", "--concurrency", "2"]
+            if n > 0:
+                cmd += ["--limit", str(n)]
+            cwd = ROOT
+        lines: queue.Queue = queue.Queue()
+        try:
+            proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        except OSError as e:
+            LIB_LOCK.release()
+            return self._json({"error": f"could not start {tool}: {e}"}, 500)
+
+        def pump():
+            for raw in proc.stdout:
+                lines.put(ANSI.sub("", raw.decode("utf-8", "replace")).rstrip())
+            lines.put(None)
+
+        threading.Thread(target=pump, daemon=True).start()
+        self._sse_start()
+        alive = self._sse({"type": "lib_start", "tool": tool, "n": n, "command": " ".join(
+            ["npx", PROMPTFOO] + cmd[3:] if tool == "promptfoo" else ["python"] + cmd[2:])})
+        started, pos, done, quiet = time.time(), 0, False, time.time()
+        try:
+            while alive:
+                try:
+                    line = lines.get(timeout=0.4)
+                except queue.Empty:
+                    line = ""
+                if line is None:
+                    done = True
+                elif line:
+                    m = DEEPEVAL_LINE.match(line.strip())
+                    if m:
+                        num = lambda v: None if v == "None" else float(v)  # noqa: E731
+                        alive = self._sse({"type": "judge_case", "id": m.group(1), "ours_passed": m.group(2) == "PASS",
+                                           "decision": num(m.group(3)), "grounded": num(m.group(4))})
+                    alive = alive and self._sse({"type": "log", "text": line[:400]})
+                    quiet = time.time()
+                with open(live, encoding="utf-8") as f:  # agent steps written by the Promptfoo provider
+                    f.seek(pos)
+                    chunk = f.read()
+                    pos = f.tell()
+                for row in chunk.splitlines():
+                    if row.strip() and alive:
+                        try:
+                            alive = self._sse({**json.loads(row), "live": True})
+                        except ValueError:
+                            pass
+                        quiet = time.time()
+                if done and proc.poll() is not None:
+                    break
+                if time.time() - quiet > 10:
+                    alive = self._sse({"type": "keepalive"})
+                    quiet = time.time()
+            if alive:
+                code = proc.wait(timeout=30)
+                self._sse({"type": "lib_end", "tool": tool, "exit_code": code, "seconds": round(time.time() - started, 1)})
+        finally:
+            if proc.poll() is None:  # the browser left: stop the run so it does not hold SubAPI
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True) \
+                    if os.name == "nt" else proc.kill()
+            live.unlink(missing_ok=True)
+            LIB_LOCK.release()
 
     def _replay(self, run_id: str, speed: float) -> None:
         trace = _load_trace(run_id)

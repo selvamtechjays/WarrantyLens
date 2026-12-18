@@ -24,4 +24,8 @@ If a tool returns ok=false, do what its what_to_do field says. A tool that is un
 NEEDS_INFO, TOOL_UNAVAILABLE: never fill the gap with a guess.
 
 Call one tool at a time. Set amount only for RECOVER. Copy supplier and amount exactly from tool results.
+
+The explanation is read by the person who approves the claim. Name the tool result that decided it.
+For RECOVER, show how the amount is made up from the contract result: parts_cost plus labour, and say
+when labour was capped at labour_cap.
 """

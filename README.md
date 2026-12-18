@@ -96,13 +96,22 @@ Trace      traces\W-1002-20261204-002918.json
 
 ## Run the evals
 
+**Week 3: the full eval suite is described in [EVALS.md](EVALS.md)** (five dimensions, 57 cases split 43 dev / 14 held-out, LLM judge with measured agreement, baseline vs final).
+
 ```bash
-python evals/run_evals.py             # all 32 cases
-python evals/run_evals.py --repeat 3  # run the set 3 times to see variance
-python evals/run_evals.py E02 E13     # selected cases
+python evals/run_evals.py                                  # dev set (43 cases), graded on 4 code dimensions
+python evals/run_evals.py --repeat 3 --label baseline      # 3 rounds, to see variance
+python evals/run_evals.py --split holdout --label holdout  # held-out set: run once, at the end
+python evals/run_evals.py E02 E13                          # selected cases
+python evals/judge.py --labels                             # judge vs hand labels: agreement
+python evals/judge.py --run evals/runs/<file>.json         # add the explanation score to a run
+python evals/report.py evals/runs/<a>.json evals/runs/<b>.json   # tables, before vs after
+python -m unittest tests.test_dataset                      # check every label against the tools
 ```
 
-A case passes only if the run finished, every expected field (decision, reason code, part, supplier, amount) matches exactly, and the grounding check found no value that a tool did not return. Results are printed and saved to `evals/results/<time>.json`. Through SubAPI (Claude Sonnet, low effort) a claim takes about 30–115 s (49–66 s average, about 14–15k tokens), so the full set takes about 6–8 minutes with 2 claims in parallel.
+Runs are saved to `evals/runs/` (committed). Weaken the agent on purpose with `OPENAI_MODEL=claude/haiku` or `WL_WEAKEN=no_history_tool` to see the scores drop.
+
+The Week 1–2 notes below describe the older 32-case runner (results then went to `evals/results/`, not committed). A case passed only if the run finished, every expected field matched exactly, and the grounding check found no value that a tool did not return. Through SubAPI (Claude Sonnet, low effort) a claim takes about 30–115 s (49–66 s average, about 14–15k tokens).
 
 **Week 1 results:** 14/14 passed on both full runs (2026-12-03 and 2026-12-04).
 
@@ -243,7 +252,7 @@ ui/ + web.py     web UI (standard library server, no build step)
 tests/           harness unit tests (no model needed)
 approve.py       approve or reject drafts from the command line
 compare/         ours vs libraries: retry.py, deepeval_judge.py, promptfoo/, results/
-evals/           cases.json (32 cases) and run_evals.py
+evals/           cases.json (57 cases), run_evals.py, graders.py, judge.py (+ judge/ labels and agreement), report.py, runs/ and reports/ (saved results)
 evidence/        saved output from real runs: latest eval results and sample traces
 experiments/     Week 1 learning: raw_loop.py (no framework) and the two framework spikes
 run_agent.py     command-line entry point

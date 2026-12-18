@@ -8,5 +8,15 @@
     "supplier_id": "SUP-02",
     "amount": 2400,
     "status": "RECOVERED"
+  },
+  {
+    "recovery_id": "R-0011",
+    "claim_id": "W-0981",
+    "vehicle_id": "V-729",
+    "part_number": "BT-110",
+    "failure_date": "2025-09-18",
+    "supplier_id": "SUP-02",
+    "amount": 2400,
+    "status": "RECOVERED"
   }
 ]

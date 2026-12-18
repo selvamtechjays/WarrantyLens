@@ -30,16 +30,21 @@ def build_agent(run: Run) -> Agent:
 
     load_dotenv()
     # The OpenAI client retries transient model errors (429, 5xx, connection) with exponential backoff.
-    # Kept at 1 by default: SubAPI asks clients not to retry, because retries spend subscription allowance.
+    # Week 3 baseline: about 8% of model calls through SubAPI failed (HTTP 500 or a dropped connection), which killed 26% of
+    # claims (run_error, the biggest failure category). A failed call returns no answer, so retrying it costs
+    # little allowance. Up to 2 retries; WL_MODEL_RETRIES=0 restores the old behaviour.
     client = AsyncOpenAI(base_url=os.environ["OPENAI_BASE_URL"], api_key=os.environ["OPENAI_API_KEY"],
-                         max_retries=int(os.environ.get("WL_MODEL_RETRIES", "0")),
+                         max_retries=int(os.environ.get("WL_MODEL_RETRIES", "2")),
                          timeout=float(os.environ.get("WL_MODEL_TIMEOUT_S", "180")))
     model = OpenAIChatModel(os.environ["OPENAI_MODEL"], provider=OpenAIProvider(openai_client=client))
+    # WL_WEAKEN breaks the agent on purpose, only to prove the evals notice (Week 3). Never set in normal use.
+    weaken = os.environ.get("WL_WEAKEN", "")
+    agent_tools = [fn for fn in tools.TOOLS if not (weaken == "no_history_tool" and fn.__name__ == "check_recovery_history")]
     # strict=False everywhere: SubAPI emulates tool calling and rejects strict JSON schemas.
     return Agent(
         model,
         instructions=SYSTEM_PROMPT,
-        tools=[Tool(run.wrap(fn), strict=False) for fn in tools.TOOLS],
+        tools=[Tool(run.wrap(fn), strict=False) for fn in agent_tools],
         output_type=ToolOutput(Decision, strict=False),
         model_settings={"parallel_tool_calls": False},
         retries=2,
